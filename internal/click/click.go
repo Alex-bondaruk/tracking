@@ -1,4 +1,4 @@
-// Package click defines the click fact and the port used to record it.
+// Package click defines the click fact and the ports used to record and store it.
 package click
 
 import (

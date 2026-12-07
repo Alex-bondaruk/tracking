@@ -182,9 +182,8 @@ func (recorder *fakeRecorder) Record(ctx context.Context, event click.Click) err
 
 func newTestService(recorder click.Recorder, newID func() (string, error)) (*Service, *observer.ObservedLogs) {
 	core, logs := observer.New(zap.ErrorLevel)
-	now := func() time.Time { return testTime() }
 
-	return newService(zap.New(core), recorder, now, newID), logs
+	return newService(zap.New(core), recorder, testTime, newID), logs
 }
 
 // testTime is a non-UTC moment, so tests prove the conversion to UTC.

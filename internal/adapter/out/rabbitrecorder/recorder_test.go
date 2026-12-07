@@ -165,7 +165,7 @@ func TestClose_ReportsLostEventsWhenBrokerStaysDown(t *testing.T) {
 	err := recorder.Close(ctx)
 
 	require.ErrorIs(t, err, ErrNotFlushed)
-	assert.ErrorContains(t, err, "4 clicks lost")
+	require.ErrorContains(t, err, "4 clicks lost")
 	assert.Empty(t, broker.publishedMessages())
 }
 

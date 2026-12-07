@@ -48,7 +48,10 @@ func TestRun_FinishesRunningRequestBeforeExit(t *testing.T) {
 	})
 	running := startServer(t, mux, Options{DrainDelay: time.Millisecond, ShutdownTimeout: testTimeout})
 	slowStatus := make(chan int, 1)
-	go func() { slowStatus <- statusOf(t, running.url+"/slow") }()
+	go func() {
+		status, _ := tryStatusOf(t.Context(), running.url+"/slow")
+		slowStatus <- status
+	}()
 	<-started
 
 	running.cancel()
