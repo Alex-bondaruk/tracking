@@ -1,0 +1,14 @@
+# build output
+/bin/
+
+
+# test artifacts
+*.test
+*.out
+
+# local settings and secrets
+.env
+
+# editors
+.idea/
+.vscode/
