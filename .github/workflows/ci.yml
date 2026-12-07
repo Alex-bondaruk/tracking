@@ -1,0 +1,122 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+# Superseded runs of the same branch are cancelled.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  STATICCHECK_VERSION: v0.8.2
+  REVIVE_VERSION: v1.12.0
+  GOSEC_VERSION: v2.29.0
+  GOLANGCI_LINT_VERSION: v2.15.0
+  GOVULNCHECK_VERSION: v1.10.0
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install linters
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION}
+          go install github.com/mgechev/revive@${REVIVE_VERSION}
+          go install github.com/securego/gosec/v2/cmd/gosec@${GOSEC_VERSION}
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}
+      - name: gofmt
+        run: test -z "$(gofmt -s -l .)"
+      - run: go vet ./... && go vet -tags=integration ./...
+      - run: staticcheck ./... && staticcheck -tags=integration ./...
+      - run: revive ./...
+      - run: gosec -quiet ./...
+      - run: golangci-lint run ./... && golangci-lint run --build-tags=integration ./...
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go test -race -shuffle=on -count=1 ./...
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Start RabbitMQ and ClickHouse
+        run: |
+          docker run -d --name rabbit --user 999:999 -p 127.0.0.1:5673:5672 rabbitmq:3.13
+          docker run -d --name clickhouse -p 127.0.0.1:19000:9000 -e CLICKHOUSE_SKIP_USER_SETUP=1 clickhouse/clickhouse-server:25.8
+          # ping answers before the AMQP listener is up, so wait for the ports themselves.
+          for _ in $(seq 1 60); do docker exec rabbit rabbitmq-diagnostics -q check_port_connectivity >/dev/null 2>&1 && break; sleep 1; done
+          for _ in $(seq 1 60); do docker exec clickhouse clickhouse-client -q "SELECT 1" >/dev/null 2>&1 && break; sleep 1; done
+          docker exec rabbit rabbitmq-diagnostics -q check_port_connectivity
+          docker exec clickhouse clickhouse-client -q "SELECT 1"
+      - name: Integration tests
+        env:
+          TRACKER_TEST_RABBITMQ_URL: amqp://guest:guest@127.0.0.1:5673/
+          TRACKER_TEST_CLICKHOUSE_ADDR: 127.0.0.1:19000
+        run: make test-integration
+
+  vulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go install golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}
+      - run: govulncheck ./... && govulncheck -tags=integration ./...
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make build
+      - name: Build images
+        run: |
+          docker build --build-arg PROGRAM=tracker -t click-tracking-tracker .
+          docker build --build-arg PROGRAM=worker -t click-tracking-worker .
+      - run: docker compose config -q
+      - name: Check HAProxy config
+        run: |
+          mkdir certs
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=saas-example.com" -keyout certs/key.pem -out certs/cert.pem
+          cat certs/cert.pem certs/key.pem > certs/saas-example.pem
+          docker run --rm \
+            -v "$PWD/deploy/haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro" \
+            -v "$PWD/certs:/etc/haproxy/certs:ro" \
+            haproxy:3.0 haproxy -c -f /usr/local/etc/haproxy/haproxy.cfg
+
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make fuzz FUZZTIME=10s
