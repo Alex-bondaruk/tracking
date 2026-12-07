@@ -1,0 +1,67 @@
+# Local development and demo only. Production runs without Docker (see README).
+# Host ports can be changed with TRACKER_HOST_PORT, RABBITMQ_UI_HOST_PORT.
+name: click-tracking
+
+services:
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    ports:
+      - "127.0.0.1:${RABBITMQ_UI_HOST_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8
+    environment:
+      # Local demo only: lets the worker use the default user without a password.
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "-q", "SELECT 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  tracker:
+    build:
+      context: .
+      args:
+        PROGRAM: tracker
+    environment:
+      TRACKER_ADDR: ":8080"
+      TRACKER_RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+    # Must exceed drain (5s) + request shutdown (15s) + buffer flush (15s), as in the systemd unit.
+    stop_grace_period: 40s
+    ports:
+      - "127.0.0.1:${TRACKER_HOST_PORT:-8080}:8080"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      args:
+        PROGRAM: worker
+    environment:
+      WORKER_RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      WORKER_CLICKHOUSE_ADDR: clickhouse:9000
+    # Must exceed WORKER_SHUTDOWN_TIMEOUT (15s).
+    stop_grace_period: 30s
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  rabbitmq-data:
+  clickhouse-data:
