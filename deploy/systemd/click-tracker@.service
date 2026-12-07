@@ -1,0 +1,40 @@
+# One tracker instance; the instance number (1-9) selects the ports:
+# systemctl enable --now click-tracker@1 click-tracker@2
+[Unit]
+Description=Click tracker instance %i
+After=network-online.target
+Wants=network-online.target
+# Keep restarting: HAProxy already takes a dead instance out of rotation.
+StartLimitIntervalSec=0
+
+[Service]
+UMask=0077
+User=clicktracker
+Group=clicktracker
+ExecStart=/opt/click-tracker/bin/tracker
+Environment=TRACKER_ADDR=127.0.0.1:808%i
+EnvironmentFile=/etc/click-tracker/tracker.env
+Restart=on-failure
+RestartSec=2s
+# Must exceed the worst case: drain (5s) + request shutdown (15s) + buffer flush (15s).
+TimeoutStopSec=40s
+LimitNOFILE=65536
+MemoryMax=1G
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target
